@@ -15,22 +15,22 @@ SIZE = sys.argv[1] if len(sys.argv) > 1 else "11"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "."
 IPAD = {"11": (250.0, 180.0), "13": (282.0, 216.0)}[SIZE]  # long, short edge (mm)
 CASE, CLEAR = 12.0, 4.0
-CAV_Z = 34.0            # iPad+case ~15, phone ~12, headroom
+CAV_Z = 56.0            # iPad+case ~15, phone ~12, ~29 spare for chargers etc.
 WALL, FLOOR, END_C, END_O = 3.0, 4.0, 5.0, 6.0
-COLLAR, GROOVE, LID_T, FIT = 6.0, 5.0, 5.0, 0.4
-EAR_L, EAR_W, EAR_T, HOLE = 22.0, 22.0, 5.0, 12.0
+COLLAR, GROOVE, LID_T, FIT = 6.0, 5.0, 8.0, 0.4
+EAR_L, EAR_W, EAR_T, HOLE = 44.0, 40.0, 8.0, 16.0   # sized for an ~8 mm shackle
 CABLE_W, CABLE_H = 14.0, 20.0
 
 L = IPAD[0] + CASE + CLEAR          # inner length (X)
 W = IPAD[1] + CASE + CLEAR          # inner width  (Y)
-ZT = FLOOR + CAV_Z + 7.0            # top of base
+ZT = FLOOR + CAV_Z + LID_T + 2.0            # top of base
 XMAX = END_C + L + END_O
 XS = END_C + L / 2                  # base seam
 XL = XS + 25.0                      # lid split (offset from base seam)
 Y0, Y1 = WALL, WALL + W
 YO = Y1 + WALL
 YC = (Y0 + Y1) / 2
-ZC = ZT - 14.0
+ZC = ZT - 18.0
 
 
 def box(x0, x1, y0, y1, z0, z1):
@@ -56,23 +56,23 @@ U = lambda p: trimesh.boolean.union(p, engine="manifold")
 D = lambda a, s: trimesh.boolean.difference([a] + s, engine="manifold")
 I = lambda p: trimesh.boolean.intersection(p, engine="manifold")
 
-PEGS = [(YY, zz) for YY in (-COLLAR / 2 + WALL / 2 - 0.0, YO + COLLAR / 2 - WALL / 2) for zz in (ZC + 4, ZC + 10)]
-PEG_D, PEG_L = 4.5, 10.0
+PEGS = [(-3.9, ZC + 4), (YO + 3.9, ZC + 4)]   # in the solid part of the collar, below the lid groove
+PEG_D, PEG_L = 3.6, 10.0
 
 
 def full_base():
     p = [box(0, XMAX, 0, YO, 0, FLOOR),
          box(0, XMAX, 0, WALL, 0, ZT), box(0, XMAX, Y1, YO, 0, ZT),
          box(0, END_C, 0, YO, 0, ZT),
-         box(XMAX - END_O, XMAX, 0, YO, 0, ZT - 8.0),
+         box(XMAX - END_O, XMAX, 0, YO, 0, ZT - LID_T - 3.0),
          box(0, XMAX, -COLLAR, WALL, ZC, ZT), box(0, XMAX, Y1, YO + COLLAR, ZC, ZT),
-         box(XMAX - 2, XMAX + EAR_L, YC - EAR_W / 2, YC + EAR_W / 2, ZT - 8.5 - EAR_T, ZT - 8.5)]
+         box(XMAX - 2, XMAX + EAR_L, YC - EAR_W / 2, YC + EAR_W / 2, ZT - LID_T - 3.5 - EAR_T, ZT - LID_T - 3.5)]
     b = U(p)
-    gz0, gz1 = ZT - 7 - FIT / 2, ZT - 2 + FIT / 2
+    gz0, gz1 = ZT - LID_T - 2 - FIT / 2, ZT - 2 + FIT / 2
     c = [box(END_C, XMAX + 1, Y0 - GROOVE, Y0 + .01, gz0, gz1),
          box(END_C, XMAX + 1, Y1 - .01, Y1 + GROOVE, gz0, gz1),
          box(END_C, XMAX - END_O, Y0, Y1, FLOOR, ZT + 1),
-         cyl_z(XMAX + EAR_L - 8, YC, ZT - 20, ZT, HOLE)]
+         cyl_z(XMAX + EAR_L - 16, YC, ZT - 40, ZT + 1, HOLE)]
     for yc in (YC, YC - 55):   # cable notches in the closed end wall
         c.append(box(-1, END_C + 1, yc - CABLE_W / 2, yc + CABLE_W / 2, FLOOR, FLOOR + CABLE_H))
     return D(b, c)
@@ -93,11 +93,11 @@ def halves():
 
 def lids():
     y0, y1 = Y0 - GROOVE + FIT, Y1 + GROOVE - FIT
-    z0, z1 = ZT - 7, ZT - 2
+    z0, z1 = ZT - LID_T - 2, ZT - 2
     inner = box(END_C + FIT, XL - FIT / 2, y0, y1, z0, z1)
     outer = U([box(XL + FIT / 2, XMAX, y0, y1, z0, z1),
                box(XMAX - 2, XMAX + EAR_L, YC - EAR_W / 2, YC + EAR_W / 2, z0, z1)])
-    outer = D(outer, [cyl_z(XMAX + EAR_L - 8, YC, z0 - 1, z1 + 1, HOLE)])
+    outer = D(outer, [cyl_z(XMAX + EAR_L - 16, YC, z0 - 1, z1 + 1, HOLE)])
     return inner, outer
 
 
