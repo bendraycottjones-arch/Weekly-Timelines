@@ -1,51 +1,48 @@
-"""Parametric device lock-box for a Bambu Lab P1S (256 x 256 x 256 mm bed).
+"""Flat device lock-box for a Bambu Lab P1S (256 x 256 x 256 mm bed).
 
-Concept: an upright "dock" box. The iPad (landscape) and a phone stand on their
-long edge in one narrow slot. A lid slides in on rails along the top and a
-two-ear hasp (base ear + lid ear stacked, one hole through both) takes a timer
-padlock. Vertical slots in the closed end wall let charging cables out.
+iPad lies flat (phone stacked on top). Too long for one print, so the base is
+two halves (A closed end w/ cable slots, B open end w/ padlock ear) glued
+together with pegs + a floor tongue. The lid is two plates sliding in on rails;
+the outer plate carries the hasp ear, so it traps the inner plate.
 
-The box is printed standing up and rotated 45 degrees on the bed so the long
-axis runs along the bed diagonal.
-
-Usage:  python3 make_lockbox.py [out_dir]
+Usage: python3 make_lockbox.py 11|13 [out_dir]
 """
 import sys, os
 import numpy as np
 import trimesh
-from trimesh.transformations import rotation_matrix, translation_matrix
 
-# ---------------- parameters (mm) ----------------
-IPAD_LONG = 250.0      # iPad 11" long edge  (Pro 249.7 / Air 247.6 / A16 248.6)
-IPAD_SHORT = 180.0     # iPad 11" short edge (Pro 177.5 / Air 178.5 / A16 179.5)
-CASE_ALLOW = 12.0      # extra for a slim case (both dims)
-CLEAR = 4.0            # loose fit clearance
-SLOT_W = 36.0          # inner thickness: iPad+case (~14) + phone+case (~12) + air
-WALL = 3.0
-FLOOR = 3.0
-END_CLOSED = 5.0       # closed end wall (cable slots)
-END_OPEN = 6.0         # open end wall (holds the base padlock ear)
-COLLAR_EXT = 6.0       # collar thickness added outside the wall for rails
-GROOVE_D = 5.0
-LID_T = 5.0
-FIT = 0.4              # lid / groove clearance
-EAR_LEN, EAR_W, EAR_T, HOLE_D = 22.0, 22.0, 5.0, 12.0
-CABLE_W = 14.0
-CABLE_Z0, CABLE_Z1 = 20.0, 150.0
-FOOT_X, FOOT_T = 100.0, 4.0
+SIZE = sys.argv[1] if len(sys.argv) > 1 else "11"
+OUT = sys.argv[2] if len(sys.argv) > 2 else "."
+IPAD = {"11": (250.0, 180.0), "13": (282.0, 216.0)}[SIZE]  # long, short edge (mm)
+CASE, CLEAR = 12.0, 4.0
+CAV_Z = 34.0            # iPad+case ~15, phone ~12, headroom
+WALL, FLOOR, END_C, END_O = 3.0, 4.0, 5.0, 6.0
+COLLAR, GROOVE, LID_T, FIT = 6.0, 5.0, 5.0, 0.4
+EAR_L, EAR_W, EAR_T, HOLE = 22.0, 22.0, 5.0, 12.0
+CABLE_W, CABLE_H = 14.0, 20.0
 
-L = IPAD_LONG + CASE_ALLOW + CLEAR      # inner length
-H = IPAD_SHORT + CASE_ALLOW + CLEAR     # inner depth
-ZT = FLOOR + H + 7.0                    # top of base (lid bottom sits at ZT-7)
-XMAX = END_CLOSED + L + END_OPEN
-Y_IN0, Y_IN1 = WALL, WALL + SLOT_W
-Y_OUT1 = Y_IN1 + WALL
-YC = (Y_IN0 + Y_IN1) / 2
+L = IPAD[0] + CASE + CLEAR          # inner length (X)
+W = IPAD[1] + CASE + CLEAR          # inner width  (Y)
+ZT = FLOOR + CAV_Z + 7.0            # top of base
+XMAX = END_C + L + END_O
+XS = END_C + L / 2                  # base seam
+XL = XS + 25.0                      # lid split (offset from base seam)
+Y0, Y1 = WALL, WALL + W
+YO = Y1 + WALL
+YC = (Y0 + Y1) / 2
+ZC = ZT - 14.0
 
 
 def box(x0, x1, y0, y1, z0, z1):
     m = trimesh.creation.box(extents=[x1 - x0, y1 - y0, z1 - z0])
     m.apply_translation([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2])
+    return m
+
+
+def cyl_x(x0, x1, y, z, d):
+    m = trimesh.creation.cylinder(radius=d / 2, height=x1 - x0, sections=48)
+    m.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    m.apply_translation([(x0 + x1) / 2, y, z])
     return m
 
 
@@ -55,102 +52,74 @@ def cyl_z(x, y, z0, z1, d):
     return m
 
 
-def rib(x, y_far, y_wall, z_top):
-    """Triangular gusset (YZ profile) extruded 4 mm along X, centred on x."""
-    pts = [(y_far, 0), (y_wall, 0), (y_wall, z_top)]
-    m = trimesh.creation.extrude_triangulation(
-        vertices=np.array(pts, float), faces=np.array([[0, 1, 2]]), height=4.0)
-    # extrude is along +Z of (a,b) plane; map (a,b,h)->(x=h, y=a, z=b)
-    v = m.vertices.copy()
-    m.vertices = np.column_stack([v[:, 2] + x - 2.0, v[:, 0], v[:, 1]])
-    m.fix_normals()
-    return m
+U = lambda p: trimesh.boolean.union(p, engine="manifold")
+D = lambda a, s: trimesh.boolean.difference([a] + s, engine="manifold")
+I = lambda p: trimesh.boolean.intersection(p, engine="manifold")
+
+PEGS = [(YY, zz) for YY in (-COLLAR / 2 + WALL / 2 - 0.0, YO + COLLAR / 2 - WALL / 2) for zz in (ZC + 4, ZC + 10)]
+PEG_D, PEG_L = 4.5, 10.0
 
 
-def union(parts):
-    return trimesh.boolean.union(parts, engine="manifold")
+def full_base():
+    p = [box(0, XMAX, 0, YO, 0, FLOOR),
+         box(0, XMAX, 0, WALL, 0, ZT), box(0, XMAX, Y1, YO, 0, ZT),
+         box(0, END_C, 0, YO, 0, ZT),
+         box(XMAX - END_O, XMAX, 0, YO, 0, ZT - 8.0),
+         box(0, XMAX, -COLLAR, WALL, ZC, ZT), box(0, XMAX, Y1, YO + COLLAR, ZC, ZT),
+         box(XMAX - 2, XMAX + EAR_L, YC - EAR_W / 2, YC + EAR_W / 2, ZT - 8.5 - EAR_T, ZT - 8.5)]
+    b = U(p)
+    gz0, gz1 = ZT - 7 - FIT / 2, ZT - 2 + FIT / 2
+    c = [box(END_C, XMAX + 1, Y0 - GROOVE, Y0 + .01, gz0, gz1),
+         box(END_C, XMAX + 1, Y1 - .01, Y1 + GROOVE, gz0, gz1),
+         box(END_C, XMAX - END_O, Y0, Y1, FLOOR, ZT + 1),
+         cyl_z(XMAX + EAR_L - 8, YC, ZT - 20, ZT, HOLE)]
+    for yc in (YC, YC - 55):   # cable notches in the closed end wall
+        c.append(box(-1, END_C + 1, yc - CABLE_W / 2, yc + CABLE_W / 2, FLOOR, FLOOR + CABLE_H))
+    return D(b, c)
 
 
-def diff(a, subs):
-    return trimesh.boolean.difference([a] + subs, engine="manifold")
+def halves():
+    full = full_base()
+    big = 1000
+    A = I([full, box(-big, XS, -big, big, -big, big)])
+    B = I([full, box(XS, big, -big, big, -big, big)])
+    # pegs (A -> B) in collars, plus a floor tongue/groove
+    pegs = [cyl_x(XS - 0.0, XS + PEG_L, y, z, PEG_D) for y, z in PEGS]
+    A = U([A] + pegs + [box(XS, XS + 12, Y0, Y1, 1.0, FLOOR - 1.0)])
+    B = D(B, [cyl_x(XS - 1, XS + PEG_L + 0.5, y, z, PEG_D + 0.5) for y, z in PEGS]
+          + [box(XS - 1, XS + 12.5, Y0 - .01, Y1 + .01, 0.8, FLOOR - 0.8)])
+    return A, B
 
 
-def build_base():
-    ZC = ZT - 14.0   # collar bottom
-    parts = [
-        box(0, XMAX, 0, Y_OUT1, 0, FLOOR),                              # floor
-        box(0, XMAX, 0, WALL, 0, ZT),                                   # long wall A
-        box(0, XMAX, Y_IN1, Y_OUT1, 0, ZT),                             # long wall B
-        box(0, END_CLOSED, 0, Y_OUT1, 0, ZT),                           # closed end
-        box(XMAX - END_OPEN, XMAX, 0, Y_OUT1, 0, ZT - 8.0),             # open end (low)
-        box(0, XMAX, -COLLAR_EXT, WALL, ZC, ZT),                        # collar A
-        box(0, XMAX, Y_IN1, Y_OUT1 + COLLAR_EXT, ZC, ZT),               # collar B
-        # base hasp ear, fused to the low end wall, below the lid ear
-        box(XMAX - 2, XMAX + EAR_LEN, YC - EAR_W / 2, YC + EAR_W / 2,
-            ZT - 8.5 - EAR_T, ZT - 8.5),
-        # anti-tip foot plate + gussets (centre of box only, keeps the 45deg bounding box small)
-        box(XMAX / 2 - FOOT_X / 2, XMAX / 2 + FOOT_X / 2, -36, Y_OUT1 + 36, 0, FOOT_T),
-    ]
-    for xr in (XMAX / 2 - 40, XMAX / 2 + 40):
-        parts.append(rib(xr, -36, 0, 70))
-        parts.append(rib(xr, Y_OUT1 + 36, Y_OUT1, 70))
-    base = union(parts)
-
-    cuts = []
-    # lid grooves (open to the open end, cut from the inner faces)
-    gz0, gz1 = ZT - 7.0 - FIT / 2, ZT - 2.0 + FIT / 2
-    cuts.append(box(END_CLOSED, XMAX + 1, Y_IN0 - GROOVE_D, Y_IN0 + 0.01, gz0, gz1))
-    cuts.append(box(END_CLOSED, XMAX + 1, Y_IN1 - 0.01, Y_IN1 + GROOVE_D, gz0, gz1))
-    # cavity must stay clear up to the lid underside, between the collars
-    cuts.append(box(END_CLOSED, XMAX - END_OPEN, Y_IN0, Y_IN1, FLOOR, ZT + 1))
-    # cable slots in closed end wall
-    for yc in (Y_IN0 + SLOT_W * 0.27, Y_IN0 + SLOT_W * 0.73):
-        cuts.append(box(-1, END_CLOSED + 1, yc - CABLE_W / 2, yc + CABLE_W / 2,
-                        CABLE_Z0, CABLE_Z1))
-    # padlock hole through base ear
-    cuts.append(cyl_z(XMAX + EAR_LEN - 8, YC, ZT - 20, ZT, HOLE_D))
-    return diff(base, cuts)
+def lids():
+    y0, y1 = Y0 - GROOVE + FIT, Y1 + GROOVE - FIT
+    z0, z1 = ZT - 7, ZT - 2
+    inner = box(END_C + FIT, XL - FIT / 2, y0, y1, z0, z1)
+    outer = U([box(XL + FIT / 2, XMAX, y0, y1, z0, z1),
+               box(XMAX - 2, XMAX + EAR_L, YC - EAR_W / 2, YC + EAR_W / 2, z0, z1)])
+    outer = D(outer, [cyl_z(XMAX + EAR_L - 8, YC, z0 - 1, z1 + 1, HOLE)])
+    return inner, outer
 
 
-def build_lid():
-    x0 = END_CLOSED + FIT
-    lid_end = XMAX                      # lid is flush with the open end when closed
-    y0 = Y_IN0 - GROOVE_D + FIT
-    y1 = Y_IN1 + GROOVE_D - FIT
-    z0, z1 = ZT - 7.0, ZT - 2.0
-    parts = [box(x0, lid_end, y0, y1, z0, z1),
-             box(lid_end - 2, lid_end + EAR_LEN, YC - EAR_W / 2, YC + EAR_W / 2, z0, z1)]
-    lid = union(parts)
-    # pull-lip / grip ridges on top (small, printable)
-    lid = diff(lid, [cyl_z(lid_end + EAR_LEN - 8, YC, z0 - 1, z1 + 1, HOLE_D)])
-    # move to z=0 for printing flat-on-edge orientation handled below
-    lid.apply_translation([0, 0, -z0])
-    return lid
-
-
-def place_on_bed(mesh, name, extra_rot_deg=45.0):
-    """Rotate about Z, drop onto the bed at z=0 and centre on a 256 mm plate."""
+def bed(mesh, name):
     m = mesh.copy()
-    m.apply_transform(rotation_matrix(np.radians(extra_rot_deg), [0, 0, 1]))
     lo, hi = m.bounds
     m.apply_translation([128 - (lo[0] + hi[0]) / 2, 128 - (lo[1] + hi[1]) / 2, -lo[2]])
     lo, hi = m.bounds
-    print(f"{name}: bbox on bed {hi[0]-lo[0]:.1f} x {hi[1]-lo[1]:.1f} x {hi[2]-lo[2]:.1f} mm, "
-          f"watertight={m.is_watertight}, volume={m.volume/1000:.0f} cm3")
-    assert hi[0]-lo[0] < 254 and hi[1]-lo[1] < 254 and hi[2] < 254, "does not fit P1S"
-    return m
+    s = hi - lo
+    print(f"{name}: {s[0]:.0f} x {s[1]:.0f} x {s[2]:.0f} mm  watertight={m.is_watertight}  {m.volume/1000:.0f} cm3")
+    assert s[0] < 255 and s[1] < 255, "too big for P1S"
+    trimesh.Scene({name: m}).export(os.path.join(OUT, name + ".3mf"))
 
 
 if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else "."
-    os.makedirs(out, exist_ok=True)
-    base = build_base()
-    lid = build_lid()
-    # lid is a flat plate: print it flat-on-bed, rotated so its long axis fits the diagonal
-    lid_flat = lid.copy()
-    for name, mesh, rot in (("lockbox_base", base, 45.0), ("lockbox_lid", lid_flat, 45.0)):
-        m = place_on_bed(mesh, name, rot)
-        trimesh.Scene({name: m}).export(os.path.join(out, name + ".3mf"))
-    # assembled preview (for checking only)
-    lid_asm = lid.copy(); lid_asm.apply_translation([0, 0, ZT - 7.0])
-    trimesh.Scene({"base": base, "lid": lid_asm}).export(os.path.join(out, "preview_assembled.stl"))
+    os.makedirs(OUT, exist_ok=True)
+    A, B = halves()
+    li, lo_ = lids()
+    pre = f"ipad{SIZE}_"
+    bed(A, pre + "1_base_closed_end")
+    bed(B, pre + "2_base_open_end")
+    bed(li, pre + "3_lid_inner")
+    bed(lo_, pre + "4_lid_outer_hasp")
+    asm = lambda m: m
+    print("inner cavity", L, "x", W, "x", CAV_Z)
