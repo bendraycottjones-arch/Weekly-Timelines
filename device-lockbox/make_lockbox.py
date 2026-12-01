@@ -14,8 +14,8 @@ import trimesh
 SIZE = sys.argv[1] if len(sys.argv) > 1 else "11"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "."
 IPAD = {"11": (250.0, 180.0), "13": (282.0, 216.0)}[SIZE]  # long, short edge (mm)
-CASE, CLEAR = 12.0, 4.0
-CAV_Z = 56.0            # iPad+case ~15, phone ~12, ~29 spare for chargers etc.
+CASE, CLEAR = 30.0, 6.0     # chunky kids case: ~15 mm per side, plus 3 mm per side loose
+CAV_Z = 62.0            # case-wrapped iPad up to ~25 thick, phone ~12, ~20 spare
 WALL, FLOOR, END_C, END_O = 3.0, 4.0, 5.0, 6.0
 COLLAR, GROOVE, LID_T, FIT = 6.0, 5.0, 8.0, 0.4
 EAR_L, EAR_W, EAR_T, HOLE = 44.0, 40.0, 8.0, 16.0   # sized for an ~8 mm shackle
