@@ -9,6 +9,7 @@ Usage: python3 make_lockbox.py 11|13 [out_dir]
 """
 import sys, os
 import numpy as np
+from shapely.geometry import Polygon
 import trimesh
 
 SIZE = sys.argv[1] if len(sys.argv) > 1 else "11"
@@ -19,7 +20,10 @@ CAV_Z = 62.0            # case-wrapped iPad up to ~25 thick, phone ~12, ~20 spar
 WALL, FLOOR, END_C, END_O = 3.0, 4.0, 5.0, 6.0
 COLLAR, GROOVE, LID_T, FIT = 6.0, 5.0, 8.0, 0.4
 EAR_L, EAR_W, EAR_T, HOLE = 44.0, 40.0, 8.0, 16.0   # sized for an ~8 mm shackle
-CABLE_W, CABLE_H = 14.0, 20.0
+CABLE_W, CABLE_H = 18.0, 18.0      # straight part; plus a 45 deg gable on top (no supports)
+SLOT_W, SLOT_Z0, SLOT_H = 18.0, 12.0, 30.0   # cage slots in the long walls, 45 deg gable tops
+FLOOR_SLOT = (24.0, 50.0)           # floor slots (Y, X)
+LID_SLOT = (36.0, 60.0, 10.0)       # lid slot grid: size X, size Y, rib
 
 L = IPAD[0] + CASE + CLEAR          # inner length (X)
 W = IPAD[1] + CASE + CLEAR          # inner width  (Y)
@@ -52,6 +56,40 @@ def cyl_z(x, y, z0, z1, d):
     return m
 
 
+def _fix(m):
+    if m.volume < 0:
+        m.invert()
+    return m
+
+
+def prism_y(pts, y0, y1):
+    """pts are (x, z); extruded along Y from y0 to y1."""
+    m = trimesh.creation.extrude_polygon(Polygon(pts), height=y1 - y0)
+    v = m.vertices
+    return _fix(trimesh.Trimesh(np.column_stack([v[:, 0], v[:, 2] + y0, v[:, 1]]), m.faces.copy()))
+
+
+def prism_x(pts, x0, x1):
+    """pts are (y, z); extruded along X from x0 to x1."""
+    m = trimesh.creation.extrude_polygon(Polygon(pts), height=x1 - x0)
+    v = m.vertices
+    return _fix(trimesh.Trimesh(np.column_stack([v[:, 2] + x0, v[:, 0], v[:, 1]]), m.faces.copy()))
+
+
+def gable(c, z0, w, hs):
+    """Slot outline with a 45 degree pointed top, so it prints without supports."""
+    return [(c - w / 2, z0), (c + w / 2, z0), (c + w / 2, z0 + hs), (c, z0 + hs + w / 2), (c - w / 2, z0 + hs)]
+
+
+def lid_slots(xa, xb, ya, yb, z0, z1):
+    sw, sl, rib = LID_SLOT
+    nx = int((xb - xa + rib) // (sw + rib)); ny = int((yb - ya + rib) // (sl + rib))
+    wx = nx * sw + (nx - 1) * rib; wy = ny * sl + (ny - 1) * rib
+    x0 = xa + (xb - xa - wx) / 2; y0 = ya + (yb - ya - wy) / 2
+    return [box(x0 + i * (sw + rib), x0 + i * (sw + rib) + sw, y0 + j * (sl + rib), y0 + j * (sl + rib) + sl, z0 - 1, z1 + 1)
+            for i in range(nx) for j in range(ny)]
+
+
 U = lambda p: trimesh.boolean.union(p, engine="manifold")
 D = lambda a, s: trimesh.boolean.difference([a] + s, engine="manifold")
 I = lambda p: trimesh.boolean.intersection(p, engine="manifold")
@@ -74,7 +112,15 @@ def full_base():
          box(END_C, XMAX - END_O, Y0, Y1, FLOOR, ZT + 1),
          cyl_z(XMAX + EAR_L - 16, YC, ZT - 40, ZT + 1, HOLE)]
     for yc in (YC, YC - 55):   # cable notches in the closed end wall
-        c.append(box(-1, END_C + 1, yc - CABLE_W / 2, yc + CABLE_W / 2, FLOOR, FLOOR + CABLE_H))
+        c.append(prism_x(gable(yc, FLOOR, CABLE_W, CABLE_H), -1, END_C + 1))
+    # cage: slots through both long walls (clear of the seam) ...
+    for cx in list(np.linspace(19, XS - 19, 5)) + list(np.linspace(XS + 19, XMAX - END_O - 19, 5)):
+        c.append(prism_y(gable(cx, SLOT_Z0, SLOT_W, SLOT_H), -1, YO + 1))
+    # ... and through the floor
+    fy, fx = FLOOR_SLOT
+    for cx in (37, 99, 198, 260):
+        for yc in np.linspace(26, YO - 26, 6):
+            c.append(box(cx - fx / 2, cx + fx / 2, yc - fy / 2, yc + fy / 2, -1, FLOOR + 1))
     return D(b, c)
 
 
@@ -94,10 +140,12 @@ def halves():
 def lids():
     y0, y1 = Y0 - GROOVE + FIT, Y1 + GROOVE - FIT
     z0, z1 = ZT - LID_T - 2, ZT - 2
-    inner = box(END_C + FIT, XL - FIT / 2, y0, y1, z0, z1)
+    inner = D(box(END_C + FIT, XL - FIT / 2, y0, y1, z0, z1),
+              lid_slots(END_C + FIT + 16, XL - FIT / 2 - 16, Y0 + 8, Y1 - 8, z0, z1))
     outer = U([box(XL + FIT / 2, XMAX, y0, y1, z0, z1),
                box(XMAX - 2, XMAX + EAR_L, YC - EAR_W / 2, YC + EAR_W / 2, z0, z1)])
-    outer = D(outer, [cyl_z(XMAX + EAR_L - 16, YC, z0 - 1, z1 + 1, HOLE)])
+    outer = D(outer, [cyl_z(XMAX + EAR_L - 16, YC, z0 - 1, z1 + 1, HOLE)]
+              + lid_slots(XL + FIT / 2 + 16, XMAX - 20, Y0 + 8, Y1 - 8, z0, z1))
     return inner, outer
 
 
