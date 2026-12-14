@@ -14,6 +14,7 @@ import trimesh
 
 SIZE = sys.argv[1] if len(sys.argv) > 1 else "11"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "."
+DOVETAIL = len(sys.argv) > 3 and sys.argv[3] == "dovetail"   # interlocking lid joint (off by default)
 IPAD = {"11": (250.0, 180.0), "13": (282.0, 216.0)}[SIZE]  # long, short edge (mm)
 CASE, CLEAR = 30.0, 6.0     # chunky kids case: ~15 mm per side, plus 3 mm per side loose
 CAV_Z = 62.0            # case-wrapped iPad up to ~25 thick, phone ~12, ~20 spare
@@ -23,6 +24,7 @@ EAR_L, EAR_W, EAR_T, HOLE = 44.0, 40.0, 8.0, 16.0   # sized for an ~8 mm shackle
 CABLE_W, CABLE_H = 18.0, 18.0      # straight part; plus a 45 deg gable on top (no supports)
 SLOT_W, SLOT_Z0, SLOT_H = 18.0, 12.0, 30.0   # cage slots in the long walls, 45 deg gable tops
 FLOOR_SLOT = (24.0, 50.0)           # floor slots (Y, X)
+DT_N, DT_DEPTH, DT_ROOT, DT_TIP, DT_PITCH, DT_GAP = 6, 11.0, 12.0, 24.0, 32.0, 0.2   # lid dovetail teeth
 LID_SLOT = (36.0, 60.0, 10.0)       # lid slot grid: size X, size Y, rib
 
 L = IPAD[0] + CASE + CLEAR          # inner length (X)
@@ -146,6 +148,22 @@ def lids():
                box(XMAX - 2, XMAX + EAR_L, YC - EAR_W / 2, YC + EAR_W / 2, z0, z1)])
     outer = D(outer, [cyl_z(XMAX + EAR_L - 16, YC, z0 - 1, z1 + 1, HOLE)]
               + lid_slots(XL + FIT / 2 + 16, XMAX - 20, Y0 + 8, Y1 - 8, z0, z1))
+    if DOVETAIL:
+        ys = [YC + (i - (DT_N - 1) / 2) * DT_PITCH for i in range(DT_N)]
+        zlo, zhi = z0, z1
+        teeth, sockets = [], []
+        for yc in ys:
+            r, t, d = DT_ROOT / 2, DT_TIP / 2, DT_DEPTH
+            xr = XL + FIT / 2                      # where lid 2 starts
+            # tooth on lid 2: narrow at its root, wide at the tip (locks against pulling apart)
+            tooth = [(xr + 1, yc - r), (xr, yc - r), (xr - d, yc - t), (xr - d, yc + t), (xr, yc + r), (xr + 1, yc + r)]
+            g = DT_GAP
+            sock = [(xr + 1, yc - r - g), (xr, yc - r - g), (xr - d - g, yc - t - g), (xr - d - g, yc + t + g), (xr, yc + r + g), (xr + 1, yc + r + g)]
+            for pts, lst in ((tooth, teeth), (sock, sockets)):
+                m = trimesh.creation.extrude_polygon(Polygon(pts), height=zhi - zlo)
+                m.apply_translation([0, 0, zlo]); lst.append(m)
+        outer = U([outer] + teeth)
+        inner = D(inner, sockets)
     return inner, outer
 
 
@@ -167,7 +185,7 @@ if __name__ == "__main__":
     pre = f"ipad{SIZE}_"
     bed(A, pre + "1_base_closed_end")
     bed(B, pre + "2_base_open_end")
-    bed(li, pre + "3_lid_inner")
-    bed(lo_, pre + "4_lid_outer_hasp")
+    bed(li, pre + "3_lid_inner" + ("_dovetail" if DOVETAIL else ""))
+    bed(lo_, pre + "4_lid_outer_hasp" + ("_dovetail" if DOVETAIL else ""))
     asm = lambda m: m
     print("inner cavity", L, "x", W, "x", CAV_Z)
